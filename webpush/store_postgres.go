@@ -2,6 +2,7 @@ package webpush
 
 import (
 	"database/sql"
+	"fmt"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // PostgreSQL driver
 )
@@ -25,8 +26,8 @@ const (
 			PRIMARY KEY (subscription_id, topic)
 		);
 		CREATE INDEX IF NOT EXISTS idx_webpush_topic ON webpush_subscription_topic (topic);
-		CREATE TABLE IF NOT EXISTS webpush_schema_version (
-			id INT PRIMARY KEY,
+		CREATE TABLE IF NOT EXISTS schema_version (
+			store TEXT PRIMARY KEY,
 			version INT NOT NULL
 		);
 	`
@@ -65,8 +66,8 @@ const (
 // PostgreSQL schema management queries
 const (
 	pgCurrentSchemaVersion     = 1
-	pgInsertSchemaVersion      = `INSERT INTO webpush_schema_version VALUES (1, $1)`
-	pgSelectSchemaVersionQuery = `SELECT version FROM webpush_schema_version WHERE id = 1`
+	pgInsertSchemaVersion      = `INSERT INTO schema_version (store, version) VALUES ('webpush', $1)`
+	pgSelectSchemaVersionQuery = `SELECT version FROM schema_version WHERE store = 'webpush'`
 )
 
 // NewPostgresStore creates a new PostgreSQL-backed web push store.
@@ -102,12 +103,15 @@ func NewPostgresStore(dsn string) (Store, error) {
 }
 
 func setupPostgresDB(db *sql.DB) error {
-	// If 'webpush_schema_version' table does not exist, this must be a new database
-	rows, err := db.Query(pgSelectSchemaVersionQuery)
+	var schemaVersion int
+	err := db.QueryRow(pgSelectSchemaVersionQuery).Scan(&schemaVersion)
 	if err != nil {
 		return setupNewPostgresDB(db)
 	}
-	return rows.Close()
+	if schemaVersion > pgCurrentSchemaVersion {
+		return fmt.Errorf("unexpected schema version: version %d is higher than current version %d", schemaVersion, pgCurrentSchemaVersion)
+	}
+	return nil
 }
 
 func setupNewPostgresDB(db *sql.DB) error {
